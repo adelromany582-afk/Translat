@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>المساعد الدراسي الذكي - النسخة الكاملة</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+    <style>
+        :root { --primary: #2563eb; --secondary: #10b981; --bg: #f1f5f9; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg); margin: 0; padding: 15px; color: #1e293b; }
+        .container { max-width: 900px; margin: auto; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        .setup-box { background: #fff; border: 1px solid #e2e8f0; padding: 20px; border-radius: 12px; margin-bottom: 25px; }
+        input[type="file"], input[type="password"], input[type="number"], button { padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #cbd5e1; width: 100%; box-sizing: border-box; }
+        .row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+        .checkbox-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; cursor: pointer; font-weight: bold; color: var(--primary); }
+        .checkbox-row input { width: auto; transform: scale(1.3); }
+        button { background: var(--primary); color: white; border: none; font-weight: bold; cursor: pointer; transition: 0.3s; font-size: 1.1em; }
+        button:hover { opacity: 0.9; transform: translateY(-2px); }
+        .download-btn { background: var(--secondary); margin-top: 20px; display: none; }
+        
+        /* تنسيق المحتوى */
+        #pdf-area { padding: 20px; }
+        .summary-box { background: #eff6ff; border-right: 5px solid var(--primary); padding: 20px; border-radius: 8px; margin-bottom: 30px; line-height: 1.8; }
+        .summary-box h3 { margin-top: 0; color: var(--primary); }
+        .explanation-card { border-bottom: 1px solid #e2e8f0; padding: 25px 0; page-break-inside: avoid; }
+        .eng-text { direction: ltr; text-align: left; color: #334155; font-size: 1.1em; font-weight: 700; display: block; margin-bottom: 10px; }
+        .ara-text { color: #475569; line-height: 1.8; text-align: justify; font-size: 1.05em; background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #f1f5f9; }
+        .loading { display: none; text-align: center; color: #d97706; padding: 20px; font-weight: bold; border: 2px dashed #f59e0b; border-radius: 10px; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2 style="text-align:center; color: var(--primary);">🧠 المساعد الدراسي الذكي (Full Edition)</h2>
+    
+    <div class="setup-box">
+        <label>1. ارفع ملف المحاضرة (PDF):</label>
+        <input type="file" id="pdfUpload" accept=".pdf">
+        
+        <label class="checkbox-row">
+            <input type="checkbox" id="processAll" onchange="togglePages()"> معالجة الملف بالكامل حتى النهاية
+        </label>
+
+        <div id="pageRangeSelection" class="row">
+            <div style="flex:1;">من صفحة: <input type="number" id="startPage" value="1"></div>
+            <div style="flex:1;">إلى صفحة: <input type="number" id="endPage" value="2"></div>
+        </div>
+
+        <label>2. الـ API Key الخاص بك:</label>
+        <input type="password" id="apiKey" placeholder="سيتم حفظ المفتاح في متصفحك">
+        
+        <button onclick="processLecture()">تحليل وتوليد الشرح الكامل ✨</button>
+    </div>
+
+    <div id="status" class="loading">جاري استخراج النص والتحليل بواسطة Gemini AI... <br> (قد يستغرق وقتاً أطول للملفات الكبيرة) ⏳</div>
+
+    <div id="pdf-area">
+        <div id="output-content"></div>
+    </div>
+
+    <button id="downloadBtn" class="download-btn" onclick="downloadPDF()">📥 تحميل ملف الشرح والتلخيص (PDF)</button>
+</div>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+    // تحميل المفتاح المحفوظ
+    window.onload = () => {
+        const savedKey = localStorage.getItem('gemini_key');
+        if (savedKey) document.getElementById('apiKey').value = savedKey;
+    };
+
+    // إخفاء/إظهار اختيار الصفحات
+    function togglePages() {
+        const isAll = document.getElementById('processAll').checked;
+        document.getElementById('pageRangeSelection').style.opacity = isAll ? "0.4" : "1";
+        document.getElementById('pageRangeSelection').style.pointerEvents = isAll ? "none" : "auto";
+    }
+
+    async function processLecture() {
+        const file = document.getElementById('pdfUpload').files[0];
+        const apiKey = document.getElementById('apiKey').value;
+        const isAll = document.getElementById('processAll').checked;
+
+        if (!file || !apiKey) return alert("يرجى رفع ملف وإدخال الـ API Key");
+
+        localStorage.setItem('gemini_key', apiKey);
+        document.getElementById('status').style.display = 'block';
+        document.getElementById('output-content').innerHTML = '';
+        document.getElementById('downloadBtn').style.display = 'none';
+
+        try {
+            const typedarray = new Uint8Array(await file.arrayBuffer());
+            const pdf = await pdfjsLib.getDocument(typedarray).promise;
+            
+            let start = parseInt(document.getElementById('startPage').value);
+            let end = isAll ? pdf.numPages : parseInt(document.getElementById('endPage').value);
+            
+            let textToProcess = "";
+            for (let i = start; i <= Math.min(end, pdf.numPages); i++) {
+                const page = await pdf.getPage(i);
+                const content = await page.getTextContent();
+                textToProcess += content.items.map(item => item.str).join(' ') + " ";
+            }
+
+            // برومبت مطور لطلب التلخيص + الشرح السطري
+            const prompt = `أنت بروفيسور خبير. قم بتحليل النص التالي لمحاضرة دراسية:
+            1. ابدأ بملخص شامل (Summary) لأهم الأفكار في المحاضرة بالعربية داخل علامة [SUMMARY]...[/SUMMARY].
+            2. ثم قم بتقسيم النص لفقرات، لكل فقرة:
+               [ENG] النص الأصلي بالإنجليزية [/ENG]
+               [ARA] شرح تفصيلي ومبسط بالعربية يوضح المعلومة للطالب [/ARA]
+            
+            نص المحاضرة: ${textToProcess.substring(0, 10000)}`; // زدنا المساحة لاستيعاب نص أكتر
+
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${apiKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+            });
+
+            const data = await response.json();
+            const aiResult = data.candidates[0].content.parts[0].text;
+            
+            parseAndDisplay(aiResult);
+            document.getElementById('downloadBtn').style.display = 'block';
+        } catch (err) {
+            alert("حدث خطأ تقني: " + err.message);
+        }
+        document.getElementById('status').style.display = 'none';
+    }
+
+    function parseAndDisplay(rawText) {
+        const output = document.getElementById('output-content');
+
+        // 1. استخراج التلخيص
+        if (rawText.includes('[SUMMARY]')) {
+            const summary = rawText.split('[SUMMARY]')[1].split('[/SUMMARY]')[0];
+            const sBox = document.createElement('div');
+            sBox.className = 'summary-box';
+            sBox.innerHTML = `<h3>📌 ملخص المحاضرة (Summary):</h3><p>${summary}</p>`;
+            output.appendChild(sBox);
+        }
+
+        // 2. استخراج الفقرات (إنجليزي/عربي)
+        const sections = rawText.split('[ENG]').slice(1);
+        sections.forEach(section => {
+            const eng = section.split('[/ENG]')[0];
+            const ara = section.split('[ARA]')[1].split('[/ARA]')[0];
+
+            const card = document.createElement('div');
+            card.className = 'explanation-card';
+            card.innerHTML = `<span class="eng-text">${eng}</span><div class="ara-text">${ara}</div>`;
+            output.appendChild(card);
+        });
+    }
+
+    function downloadPDF() {
+        const element = document.getElementById('pdf-area');
+        const opt = {
+            margin:       [10, 10],
+            filename:     'شرح_المحاضرة_الكامل.pdf',
+            image:        { type: 'jpeg', quality: 0.98 },
+            html2canvas:  { scale: 2 },
+            jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        };
+        html2pdf().set(opt).from(element).save();
+    }
+</script>
+
+</body>
+</html>
